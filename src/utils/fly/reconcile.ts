@@ -150,17 +150,27 @@ async function reconcileVolume({volumes, machines}: CurrentState, volume: GetDes
     if (toDelete.attached_machine_id) {
       const machine = machines.find((m) => m.id === toDelete.attached_machine_id)
       if (machine) {
-        const deleteMachine = new GetDesiredStateResponse_MachineChange({
+        const machineChange = new GetDesiredStateResponse_MachineChange({
           resourceId: machine.id,
           desiredState: GetDesiredStateResponse_MachineState.DELETED,
         })
 
         console.log(`Deleting machine ${machine.id} ${machine.name} attached to volume ${toDelete.id} ${toDelete.name}`)
-        await reconcileMachine(machines, deleteMachine)
+        await reconcileMachine(machines, machineChange)
       }
     }
 
-    await deleteVolume(toDelete.id)
+    try {
+      await deleteVolume(toDelete.id)
+    } catch (err) {
+      const boundMachineID = boundVolumeMachineID(err)
+      if (!boundMachineID) throw err
+
+      // reconcileMachine leaves a machine alone while Fly reports it as pending, so the binding can remain.
+      console.log(`Volume ${toDelete.id} is bound to machine ${boundMachineID}, deleting the machine and retrying`)
+      await deleteMachine(boundMachineID, true)
+      await deleteVolume(toDelete.id)
+    }
   }
 }
 
@@ -290,6 +300,12 @@ async function stopAndWait({id, instance_id}: StopAndWaitParams) {
     state: 'stopped',
     timeout: timeoutSeconds,
   })
+}
+
+// Fly rejects a volume delete with the id of the machine that still holds it.
+function boundVolumeMachineID(err: unknown): string | undefined {
+  const match = errorMessage(err).match(/volume is currently bound to machine: ([0-9a-z]+)/i)
+  return match?.[1]
 }
 
 function isCapacityError(err: unknown): boolean {
