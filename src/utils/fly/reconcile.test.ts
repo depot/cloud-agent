@@ -55,21 +55,30 @@ async function pass(newVolumes = [volume], current = state) {
   agent.assertNoPendingInterceptors()
 }
 
-test('unchanged requests wait five minutes, then retry and recover', async (t) => {
+test('unchanged requests wait 20–30 seconds per region rejection, then recover', async (t) => {
   let now = Date.now()
   t.mock.method(Date, 'now', () => now)
+  let random = 0
+  t.mock.method(Math, 'random', () => random)
   const start = reports
   pool.intercept(endpoint).reply(400, invalid)
   await pass()
-  now += 299999
+  now += 19_999
   await pass()
   assert.equal(reports - start, 1)
+  now++
+  random = 1 - Number.EPSILON
+  pool.intercept(endpoint).reply(400, invalid)
+  await pass()
+  now += 29_999
+  await pass()
+  assert.equal(reports - start, 2)
   now++
   pool.intercept(endpoint).reply(200, {})
   await pass()
   pool.intercept(endpoint).reply(200, {})
   await pass()
-  assert.equal(reports - start, 1)
+  assert.equal(reports - start, 2)
 })
 
 test('same ID with changed region, size or GPU kind bypasses backoff', async () => {

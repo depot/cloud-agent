@@ -88,7 +88,7 @@ export async function getCurrentState() {
   return toPlainObject(state)
 }
 
-const regionRetryDelay = 5 * 60 * 1000
+const regionRetryDelay = () => 20_000 + Math.floor(Math.random() * 10_001)
 let volumeRetries = new Map<string, {retryAt: number}>()
 
 export function clearVolumeRetries() {
@@ -113,7 +113,7 @@ export async function reconcile(response: GetDesiredStateResponse, state: Curren
       try {
         await reconcileNewVolume(volume)
       } catch (err) {
-        if (isRejectedRegion(err, volume.zone ?? FLY_REGION)) retry.retryAt = Date.now() + regionRetryDelay
+        if (isRejectedRegion(err, volume.zone ?? FLY_REGION)) retry.retryAt = Date.now() + regionRetryDelay()
         throw err
       }
     })
