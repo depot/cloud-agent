@@ -23,7 +23,16 @@ import {
   launchBuildkitGPUMachine,
   launchBuildkitMachine,
 } from './buildkit'
-import {deleteMachine, deleteVolume, listMachines, listVolumes, startMachine, stopMachine, waitMachine} from './client'
+import {
+  FlyApiError,
+  deleteMachine,
+  deleteVolume,
+  listMachines,
+  listVolumes,
+  startMachine,
+  stopMachine,
+  waitMachine,
+} from './client'
 
 export interface CurrentState {
   cloud: 'fly'
@@ -79,12 +88,35 @@ export async function getCurrentState() {
   return toPlainObject(state)
 }
 
+const regionRetryDelay = 5 * 60 * 1000
+let volumeRetries = new Map<string, {retryAt: number}>()
+
+export function clearVolumeRetries() {
+  volumeRetries.clear()
+}
+
 export async function reconcile(response: GetDesiredStateResponse, state: CurrentState): Promise<void> {
   logger.info('Reconciling state')
 
+  const previous = volumeRetries
+  volumeRetries = new Map()
+  const existing = new Set(state.volumes.map((v) => v.name))
   for (const volume of response.newVolumes) {
-    logger.info(`new volume requested: ${JSON.stringify(volume)}`)
-    void scheduleTask(`volume/new/${volume.id}`, () => reconcileNewVolume(state.volumes, volume))
+    if (existing.has(volume.id)) continue
+    const request = JSON.stringify(volume)
+    const retry = volumeRetries.get(request) ?? previous.get(request) ?? {retryAt: 0}
+    volumeRetries.set(request, retry)
+    if (retry.retryAt > Date.now()) continue
+
+    logger.info(`new volume requested: ${request}`)
+    void scheduleTask(`volume/new/${volume.id}`, async () => {
+      try {
+        await reconcileNewVolume(volume)
+      } catch (err) {
+        if (isRejectedRegion(err, volume.zone ?? FLY_REGION)) retry.retryAt = Date.now() + regionRetryDelay
+        throw err
+      }
+    })
   }
 
   for (const volume of response.volumeChanges) {
@@ -103,10 +135,21 @@ export async function reconcile(response: GetDesiredStateResponse, state: Curren
   }
 }
 
-async function reconcileNewVolume(state: APIFlyVolume[], volume: GetDesiredStateResponse_NewVolume) {
-  const existing = state.find((v) => v.name === volume.id)
-  if (existing) return
+function isRejectedRegion(err: unknown, region: string) {
+  if (!(err instanceof FlyApiError) || err.status !== 400) return false
+  try {
+    const message = JSON.parse(err.body)?.error
+    return (
+      message === 'invalid region' ||
+      (typeof message === 'string' &&
+        message.startsWith(`Region ${region} is deprecated and cannot have new resources provisioned`))
+    )
+  } catch {
+    return false
+  }
+}
 
+async function reconcileNewVolume(volume: GetDesiredStateResponse_NewVolume) {
   if (volume.kind === GetDesiredStateResponse_Kind.BUILDKIT_16X32_GPU) {
     console.log(`Creating new gpu volume ${volume.id}`)
     await createBuildkitGPUVolume({depotID: volume.id, region: volume.zone ?? FLY_REGION, sizeGB: volume.size})
