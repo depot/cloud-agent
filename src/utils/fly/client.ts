@@ -74,6 +74,16 @@ export async function killMachine(machineID: string) {
   return await stopMachine({id: machineID, signal: 'SIGKILL'})
 }
 
+export class FlyApiError extends Error {
+  constructor(
+    readonly status: number,
+    statusText: string,
+    readonly body: string,
+  ) {
+    super(`Fly API Error: ${status} ${statusText} ${body}`)
+  }
+}
+
 async function rest<T>(method: string, endpoint: string, body?: BodyInit): Promise<T> {
   const url = `${FLY_API_HOST}/v1/apps/${FLY_APP_ID}${endpoint}`
   const res = await fetch(url, {
@@ -81,7 +91,7 @@ async function rest<T>(method: string, endpoint: string, body?: BodyInit): Promi
     body,
     headers: {'Content-Type': 'application/json', Authorization: authorizationHeader},
   })
-  if (!res.ok) throw new Error(`Fly API Error: ${res.status} ${res.statusText} ${await res.text()}`)
+  if (!res.ok) throw new FlyApiError(res.status, res.statusText, await res.text())
 
   return (await res.json()) as T
 }

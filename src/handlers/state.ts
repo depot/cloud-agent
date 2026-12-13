@@ -7,6 +7,7 @@ import {sleep} from '../utils/common'
 import {reportError} from '../utils/errors'
 import {
   CurrentState as FlyCurrentState,
+  clearVolumeRetries,
   getCurrentState as getCurrentFlyState,
   reconcile as reconcileFly,
 } from '../utils/fly/reconcile'
@@ -63,7 +64,10 @@ export async function startStateStream<T extends AwsCurrentState | FlyCurrentSta
         },
         {signal},
       )
-      if (isEmptyResponse(response)) continue
+      if (isEmptyResponse(response)) {
+        if (currentState.cloud === 'fly') clearVolumeRetries()
+        continue
+      }
 
       await provider.reconcile(response, currentState)
     } catch (err: any) {
